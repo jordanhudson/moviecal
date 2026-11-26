@@ -1,6 +1,5 @@
 import { Movie, Screening } from '../models.js';
 import { cleanMovieTitle } from '../utils/title-cleaner.js';
-import { pacificWallClock } from '../utils/time.js';
 
 // Cineplex API configuration
 const API_BASE = 'https://apis.cineplex.com/prod/cpx/theatrical/api/v1';
@@ -13,9 +12,6 @@ const THEATRES = [
   { id: 1422, name: 'Scotiabank' },
   { id: 1405, name: 'Langley' },
 ];
-
-// Number of days to fetch showtimes for
-const DAYS_TO_FETCH = 12;
 
 // Cineplex API response types
 interface CineplexSession {
@@ -53,25 +49,25 @@ export interface CineplexTheatreResponse {
   dates: CineplexDate[];
 }
 
-async function fetchShowtimes(theatreId: number, date: Date): Promise<CineplexTheatreResponse[]> {
-  // Format date as M/D/YYYY (Cineplex API format)
-  const dateStr = `${date.getMonth() + 1}/${date.getDate()}/${date.getFullYear()}`;
-
-  const url = `${API_BASE}/showtimes?language=en&locationId=${theatreId}&date=${dateStr}`;
+// Omitting `date` makes the API return every scheduled date for the theatre
+// (months out, including far-future event presales) in one response, so one
+// request per theatre covers as far ahead as Cineplex lists screenings.
+async function fetchShowtimes(theatreId: number): Promise<CineplexTheatreResponse[]> {
+  const url = `${API_BASE}/showtimes?language=en&locationId=${theatreId}`;
 
   const response = await fetch(url, {
     headers: {
       Accept: 'application/json',
       'ocp-apim-subscription-key': API_KEY,
     },
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(60_000),
   });
 
   if (!response.ok) {
     throw new Error(`Cineplex API request failed: ${response.status} ${response.statusText}`);
   }
 
-  // Handle empty responses (no showtimes for this date)
+  // Handle empty responses (no showtimes listed)
   const text = await response.text();
   if (!text || text.trim() === '') {
     return [];
@@ -127,9 +123,8 @@ export function parseCineplexResponses(
   return screenings;
 }
 
-// Deduplicate: the API can return the same showtime in responses for adjacent
-// days (the `dates` array spans multiple days), so fetching day-by-day
-// produces duplicates at the overlap.
+// Deduplicate: defensive against the API repeating a session (it has returned
+// the same showtime under adjacent dates before).
 export function dedupeScreenings(screenings: Screening[]): Screening[] {
   const seen = new Set<string>();
   return screenings.filter((s) => {
@@ -143,33 +138,15 @@ export function dedupeScreenings(screenings: Screening[]): Screening[] {
 export async function scrapeCineplex(): Promise<Screening[]> {
   const screenings: Screening[] = [];
 
-  try {
-    for (const theatre of THEATRES) {
-      // Fetch showtimes for each day, starting from today's Pacific date.
-      const nowPacific = pacificWallClock(new Date());
-      for (let dayOffset = 0; dayOffset < DAYS_TO_FETCH; dayOffset++) {
-        const date = new Date(nowPacific);
-        date.setDate(date.getDate() + dayOffset);
-
-        try {
-          const theatreResponses = await fetchShowtimes(theatre.id, date);
-          screenings.push(...parseCineplexResponses(theatreResponses, theatre.name));
-
-          // Small delay between requests to be polite
-          await new Promise((resolve) => setTimeout(resolve, 100));
-        } catch (error) {
-          console.warn(
-            `Failed to fetch showtimes for ${theatre.name} on ${date.toDateString()}:`,
-            error,
-          );
-          // Continue with other dates
-        }
-      }
+  for (const theatre of THEATRES) {
+    try {
+      const theatreResponses = await fetchShowtimes(theatre.id);
+      screenings.push(...parseCineplexResponses(theatreResponses, theatre.name));
+    } catch (error) {
+      console.warn(`Failed to fetch showtimes for ${theatre.name}:`, error);
+      // Continue with other theatres
     }
-
-    return dedupeScreenings(screenings);
-  } catch (error) {
-    console.error('Error scraping Cineplex:', error);
-    throw error;
   }
+
+  return dedupeScreenings(screenings);
 }

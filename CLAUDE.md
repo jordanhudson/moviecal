@@ -511,7 +511,7 @@ export async function scrapeVenue(): Promise<Screening[]> {
   - **Note**: `start_time` carries a UTC offset, so `new Date(start_time)` is the correct instant (see Timezone Handling)
 
 - **`cineplex-scraper.ts`** - Cineplex Theatres (Fifth Avenue, International Village, Scotiabank, Langley)
-  - API: `https://apis.cineplex.com/prod/cpx/theatrical/api/v1/showtimes?language=en&locationId={theatreId}&date={M/D/YYYY}`
+  - API: `https://apis.cineplex.com/prod/cpx/theatrical/api/v1/showtimes?language=en&locationId={theatreId}` — no `date` param, so one request returns every scheduled date (months ahead). Passing `date={M/D/YYYY}` returns just that day.
   - Azure API Management endpoint, requires header: `ocp-apim-subscription-key: 477f072109904a55927ba2c3bf9f77e3` (public key embedded in cineplex.com frontend)
   - Returns movies with sessions (showtimes) per theatre per day; fetches 7 days
   - Each session carries `showStartDateTimeUtc` (a UTC instant) — used directly as the screening time
