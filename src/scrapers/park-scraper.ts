@@ -1,4 +1,4 @@
-import puppeteer from 'puppeteer';
+import puppeteer, { type Browser } from 'puppeteer';
 import { Movie, Screening } from '../models.js';
 import { cleanMovieTitle } from '../utils/title-cleaner.js';
 import { parseMonthName, parse12HourTime, pacificWallClockToInstant } from '../utils/time.js';
@@ -12,6 +12,14 @@ interface ParkScreening {
   description: string; // full text behind "show more", incl. the credits line
 }
 
+const PARK_URL = 'https://tickets.theparktheatre.ca/';
+const MAX_ATTEMPTS = 3;
+const NAV_TIMEOUT_MS = 45_000;
+const SELECTOR_TIMEOUT_MS = 20_000;
+// Images, fonts, media and stylesheets aren't needed to read the listing and
+// are what usually stalls the load.
+const BLOCKED_RESOURCES = new Set(['image', 'font', 'media', 'stylesheet']);
+
 export async function scrapePark(): Promise<Screening[]> {
   const browser = await puppeteer.launch({
     headless: true,
@@ -19,14 +27,43 @@ export async function scrapePark(): Promise<Screening[]> {
   });
 
   try {
-    const page = await browser.newPage();
-    await page.goto('https://tickets.theparktheatre.ca/', {
-      waitUntil: 'networkidle2',
-      timeout: 30000,
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      try {
+        return await scrapeParkPage(browser);
+      } catch (error) {
+        lastError = error;
+        const message = error instanceof Error ? error.message : String(error);
+        console.warn(`Park: attempt ${attempt}/${MAX_ATTEMPTS} failed: ${message}`);
+        if (attempt < MAX_ATTEMPTS) {
+          await new Promise((resolve) => setTimeout(resolve, 5_000 * attempt));
+        }
+      }
+    }
+    throw lastError;
+  } finally {
+    await browser.close();
+  }
+}
+
+async function scrapeParkPage(browser: Browser): Promise<Screening[]> {
+  // A fresh page per attempt, so a hung load from a previous try can't linger.
+  const page = await browser.newPage();
+  try {
+    await page.setRequestInterception(true);
+    page.on('request', (request) => {
+      if (BLOCKED_RESOURCES.has(request.resourceType())) {
+        void request.abort();
+      } else {
+        void request.continue();
+      }
     });
 
-    // Wait a bit for dynamic content
-    await new Promise((resolve) => setTimeout(resolve, 3000));
+    // The listing is server-rendered, so it's in the DOM as soon as the HTML is
+    // parsed. Waiting for network idle (the old approach) only added time and
+    // timed out when a tracker or asset hung.
+    await page.goto(PARK_URL, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT_MS });
+    await page.waitForSelector('div.single-event', { timeout: SELECTOR_TIMEOUT_MS });
 
     // Extract all screenings from the page
     const parkScreenings = await page.evaluate(() => {
@@ -107,7 +144,7 @@ export async function scrapePark(): Promise<Screening[]> {
 
     return screenings;
   } finally {
-    await browser.close();
+    await page.close().catch(() => {});
   }
 }
 

@@ -536,6 +536,7 @@ export async function scrapeVenue(): Promise<Screening[]> {
   - URL: `https://tickets.theparktheatre.ca/`
   - Igniter ticketing system, no API available
   - Scrapes event listings from HTML
+  - Deliberately deviates from the Puppeteer pattern below for timeout resilience: the listing is server-rendered, so it loads with `domcontentloaded` + `waitForSelector('div.single-event')` (no `networkidle2`, no fixed 3s sleep), blocks images/fonts/media/stylesheets, and retries up to 3 times (fresh page each, 5s/10s backoff)
   - Year comes from the listing itself: each `div.event-description` (clamped behind "show more", but fully in the DOM) ends with a credits line like `TONY (Matt Johnson, 2026 / 106 mins / 14A)`, parsed with `extractCreditsYear`. No extra requests. Events without a credits line (live shows, fundraisers) get no year
 
 All scrapers run in parallel via `scrape.ts` with error handling (failed scrapers don't break the job).
