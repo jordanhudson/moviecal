@@ -120,6 +120,16 @@ async function scrapeParkPage(browser: Browser): Promise<Screening[]> {
     const screenings: Screening[] = [];
 
     for (const parkScreening of parkScreenings) {
+      if (isNonScreeningListing(parkScreening.title)) continue;
+
+      const datetime = parseDateTime(parkScreening.datetime);
+      if (!datetime) {
+        console.warn(
+          `Park: skipping "${parkScreening.title}" — unparseable date "${parkScreening.datetime}"`,
+        );
+        continue;
+      }
+
       const { title, note } = cleanMovieTitle(parkScreening.title);
 
       const movie: Movie = {
@@ -132,7 +142,7 @@ async function scrapeParkPage(browser: Browser): Promise<Screening[]> {
 
       const screening: Screening = {
         id: null,
-        datetime: parseDateTime(parkScreening.datetime),
+        datetime,
         theatreName: 'The Park',
         bookingUrl: parkScreening.url,
         note,
@@ -148,8 +158,25 @@ async function scrapeParkPage(browser: Browser): Promise<Screening[]> {
   }
 }
 
-// Helper function to parse Park Theatre datetime strings into a Date object
-function parseDateTime(datetimeStr: string): Date {
+// The Park lists gift certificates alongside films as ordinary events, with
+// "Support Independent Theatres!" where the showtime should be. Titles are
+// "<year> Gift Certificate: <product>", so match any year plus the exact
+// product names — a film can never be dropped by accident.
+const GIFT_CERTIFICATE_PRODUCTS = new Set([
+  'Single Movie Pass',
+  'Single Movie Pass & Concession',
+  'Two Movie Passes & Concession',
+  'Single 70 mm Movie Pass',
+  'Two 70 mm Movie Passes',
+]);
+
+export function isNonScreeningListing(title: string): boolean {
+  const match = title.trim().match(/^\d{4} Gift Certificate: (.+)$/);
+  return match !== null && GIFT_CERTIFICATE_PRODUCTS.has(match[1]);
+}
+
+// Parse a Park Theatre datetime string into a Date, or null if it isn't one.
+export function parseDateTime(datetimeStr: string): Date | null {
   // Old format: "6:20pm - Thursday, Jan 8, 2026"
   const oldMatch = datetimeStr.match(
     /(\d{1,2}:\d{2}\s*(?:am|pm)?)\s*-\s*\w+,?\s*([A-Za-z]+)\s+(\d{1,2}),?\s*(\d{4})/i,
@@ -168,7 +195,7 @@ function parseDateTime(datetimeStr: string): Date {
 
     const time = parse12HourTime(timeStr);
     const monthIndex = parseMonthName(monthName);
-    if (monthIndex === -1) return new Date();
+    if (monthIndex === -1) return null;
 
     return pacificWallClockToInstant(
       year,
@@ -188,7 +215,7 @@ function parseDateTime(datetimeStr: string): Date {
     const monthIndex = parseMonthName(monthName);
     if (monthIndex === -1) {
       console.warn(`Could not parse month: ${monthName}`);
-      return new Date();
+      return null;
     }
 
     // No year in new format — infer from current date
@@ -209,6 +236,5 @@ function parseDateTime(datetimeStr: string): Date {
     );
   }
 
-  console.warn(`Could not parse datetime: ${datetimeStr}`);
-  return new Date();
+  return null;
 }

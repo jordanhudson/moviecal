@@ -10,6 +10,7 @@ import {
 import { parseRioEvents, RioApiEvent } from './rio-scraper.js';
 import { extractCinemathequeYear } from './cinematheque-scraper.js';
 import { extractCreditsYear } from './film-years.js';
+import { isNonScreeningListing, parseDateTime as parseParkDateTime } from './park-scraper.js';
 import {
   parseCineplexResponses,
   dedupeScreenings,
@@ -142,4 +143,16 @@ test('Cineplex: dedupeScreenings drops identical showtimes from overlapping day 
 
   assert.equal(dedupeScreenings(doubled).length, screenings.length);
   assert.deepEqual(dedupeScreenings(doubled), screenings);
+});
+
+test('Park: skips gift certificates and listings without a showtime', () => {
+  // Real listings from the Park (Dec 2026)
+  assert.equal(isNonScreeningListing('2027 Gift Certificate: Single Movie Pass'), true);
+  assert.equal(isNonScreeningListing('2027 Gift Certificate: Two 70 mm Movie Passes'), true);
+  assert.equal(isNonScreeningListing('Ray Gunn (70mm) (Advance)'), false);
+  assert.equal(isNonScreeningListing('2028 Gift Certificate: Single Movie Pass'), true);
+  assert.equal(isNonScreeningListing('The Gift Certificate'), false);
+  assert.equal(parseParkDateTime('Support Independent Theatres!'), null);
+  assert.ok(parseParkDateTime('Fri, Dec 4, 6:30 pm') instanceof Date);
+  assert.ok(parseParkDateTime('6:20pm - Thursday, Jan 8, 2026') instanceof Date);
 });
